@@ -625,6 +625,8 @@ Let's look at empirical benchmarks demonstrating GraphRAG superiority.
 
 ## Implementation Guide: Building Your GraphRAG System
 
+**Implementation note:** The following guide demonstrates GraphRAG patterns using FalkorDB and Cognee. Core APIs are based on actual SDK documentation. Some integration patterns represent architectural best practices and may require adaptation to your specific requirements. Always refer to the official documentation for the latest API details.
+
 Let's walk through a production implementation.
 
 ### Phase 1: Data Preparation (Week 1-2)

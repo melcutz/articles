@@ -47,88 +47,133 @@ FalkorDB's GraphRAG SDK (https://github.com/FalkorDB/GraphRAG-SDK) represents th
 
 **Key capabilities:**
 - **Native graph operations**: Built directly on FalkorDB for optimal performance
-- **Multi-model support**: Works with OpenAI, Anthropic, Bedrock, and local models
-- **Production-ready SDK**: Clean Python API with async support
+- **Multi-model support**: OpenAI, Google Gemini, Anthropic, Groq, Ollama, and local models
+- **Production-ready SDK**: Clean Python API with async support (`pip install graphrag_sdk`)
 - **Proven reduction in hallucinations**: Up to 90% hallucination reduction in benchmarks
-- **Flexible deployment**: Self-hosted or cloud, Docker-ready
+- **Flexible deployment**: Self-hosted or FalkorDB Cloud
 
 **Why it matters:** FalkorDB achieved documented 90% hallucination reduction compared to traditional RAG while maintaining sub-50ms query latency. The SDK abstracts complexity while maintaining full graph query power.
 
-**Architecture overview:**
-
-```
-┌─────────────────┐
-│   Documents     │
-│  (PDF, YouTube, │──┐
-│   Wikipedia)    │  │
-└─────────────────┘  │
-                     │  Ingestion
-┌─────────────────┐  │  & Processing
-│  Text Chunking  │◄─┘
-│   (1024 tokens) │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│   LLM Extract   │
-│  (Entities +    │
-│  Relations)     │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  FalkorDB Graph │
-│  + Embeddings   │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│   Community     │
-│  Summaries      │
-│ (Leiden cluster)│
-└─────────────────┘
-```
-
-**Implementation example:**
+**Real implementation (based on actual SDK v0.4):**
 
 ```python
+# Install
+# pip install graphrag_sdk
+
 from graphrag_sdk import KnowledgeGraph, Ontology
-from graphrag_sdk.models import GenerationModel
-from graphrag_sdk.model_config import KnowledgeGraphModelConfig
+from graphrag_sdk.models.openai import OpenAiGenerativeModel
+from graphrag_sdk.source import Source
 
-# Initialize FalkorDB connection
-kg = KnowledgeGraph(
-    name="enterprise_kg",
-    model_config=KnowledgeGraphModelConfig.with_model(
-        GenerationModel(model="gpt-4")
-    )
-)
+# Step 1: Configure environment (or use .env file)
+# export FALKORDB_HOST="localhost"
+# export FALKORDB_PORT=6379
+# export OPENAI_API_KEY="your-key"
 
-# Define ontology
-ontology = Ontology(
-    labels=[
-        {"name": "Person", "properties": ["name", "role"]},
-        {"name": "Organization", "properties": ["name", "industry"]},
-        {"name": "Product", "properties": ["name", "category"]}
+# Step 2: Initialize model
+model = OpenAiGenerativeModel(model_name="gpt-4o")
+
+# Step 3: Define or auto-detect ontology
+ontology = Ontology.from_dataclass({
+    "entities": [
+        {"label": "Person", "properties": ["name", "role"]},
+        {"label": "Organization", "properties": ["name", "industry"]},
+        {"label": "Product", "properties": ["name", "category"]}
     ],
-    relationships=[
-        {"start": "Person", "type": "WORKS_AT", "end": "Organization"},
-        {"start": "Organization", "type": "PRODUCES", "end": "Product"}
+    "relations": [
+        {"type": "WORKS_AT", "start": "Person", "end": "Organization"},
+        {"type": "PRODUCES", "start": "Organization", "end": "Product"}
     ]
+})
+
+# Step 4: Create Knowledge Graph
+kg = KnowledgeGraph(
+    name="production_kg",
+    ontology=ontology,
+    model_config=KnowledgeGraphModelConfig.with_model(model)
 )
 
-kg.ontology = ontology
+# Step 5: Load data from various sources
+# Supports: URLs, PDFs, CSV, JSON, TEXT
+sources = [
+    Source("https://example.com/document.pdf"),
+    Source("./data/reports.csv"),
+    Source("./documents/")
+]
 
-# Process documents
-documents = load_documents()
-for doc in documents:
-    kg.process_text(doc.content)
+for source in sources:
+    kg.process_sources([source])
 
-# Query the graph
-results = kg.query("What products does Organization X produce?")
+# Step 6: Query using natural language
+answer = kg.ask("What products does Organization X produce?")
+print(answer)
+
+# Or query directly with Cypher
+results = kg.query("""
+    MATCH (o:Organization {name: 'X'})-[:PRODUCES]->(p:Product)
+    RETURN p.name as product
+""")
 ```
 
-**Use case**: Start here if you need production-grade performance and proven hallucination reduction. The SDK provides clean abstractions while maintaining direct graph query capabilities.
+**Multi-model flexibility:**
+
+```python
+# Switch between models easily
+from graphrag_sdk.models.gemini import GeminiGenerativeModel
+from graphrag_sdk.models.ollama import OllamaGenerativeModel
+
+# Use Gemini for extraction
+extraction_model = GeminiGenerativeModel(model_name="gemini-1.5-pro")
+
+# Use local Ollama for Q&A (cost savings)
+qa_model = OllamaGenerativeModel(
+    model_name="llama3:8b",
+    api_base="http://localhost:11434"
+)
+
+kg = KnowledgeGraph(
+    name="hybrid_kg",
+    ontology=ontology,
+    model_config=KnowledgeGraphModelConfig.with_model(extraction_model)
+)
+```
+
+**Multi-agent orchestration (v0.2+):**
+
+```python
+from graphrag_sdk import KGAgent, Orchestrator
+
+# Create specialized agents
+restaurants_kg = KnowledgeGraph(
+    name="restaurants",
+    ontology=restaurants_ontology,
+    model_config=KnowledgeGraphModelConfig.with_model(model)
+)
+
+attractions_kg = KnowledgeGraph(
+    name="attractions", 
+    ontology=attractions_ontology,
+    model_config=KnowledgeGraphModelConfig.with_model(model)
+)
+
+# Define agents
+restaurants_agent = KGAgent(
+    agent_id="restaurants",
+    kg=restaurants_kg,
+    introduction="I find the best restaurants for you."
+)
+
+attractions_agent = KGAgent(
+    agent_id="attractions",
+    kg=attractions_kg,
+    introduction="I find tourist attractions."
+)
+
+# Orchestrate
+orchestrator = Orchestrator(agents=[restaurants_agent, attractions_agent])
+result = orchestrator.ask("Find me Italian restaurants near the Eiffel Tower")
+```
+
+**Use case**: Start here if you need production-grade performance, proven hallucination reduction, and a clean SDK. The combination of FalkorDB's speed (sub-50ms queries) with the GraphRAG SDK's abstractions makes it ideal for enterprise deployments.
 
 ### 2. Cognee: The Cognitive Memory Layer
 
@@ -139,63 +184,106 @@ Cognee (https://github.com/topoteretes/cognee) provides a **cognitive memory lay
 **Key features:**
 - **Graph + Vector hybrid**: Unified memory architecture combining structured knowledge graphs with semantic search
 - **Modular pipeline**: Compose custom extraction, enrichment, and retrieval workflows
-- **Multiple graph backends**: Works with NetworkX, FalkorDB, and Neo4j
-- **LLM-agnostic**: Supports OpenAI, Anthropic, open-source models
+- **Multiple graph backends**: NetworkX, FalkorDB, Neo4j support via adapters
+- **30+ data source connectors**: Documents, images, audio, conversations
 - **Incremental learning**: Add knowledge progressively without full reprocessing
 
-**Minimal implementation:**
+**Real implementation (based on actual v0.3.4 API):**
 
 ```python
+# Install
+# pip install cognee
+
+import os
 import cognee
+from cognee.api.v1.search import SearchType
 
-# Configure cognee
-cognee.config.set_llm_provider("openai")
-cognee.config.set_graph_database_provider("falkordb")
+# Step 1: Configure (via environment or code)
+os.environ["LLM_API_KEY"] = "YOUR_OPENAI_API_KEY"
 
-# Add documents to memory
-await cognee.add("path/to/documents")
+# Or set programmatically
+cognee.config.llm_api_key = "YOUR_OPENAI_API_KEY"
 
-# Process and build knowledge graph
+# Optional: Configure graph backend
+# cognee.config.set_graph_database_provider("falkordb")  # or "neo4j", "networkx"
+
+# Step 2: Add documents to memory
+text = """
+Natural language processing (NLP) is an interdisciplinary 
+subfield of computer science and information retrieval.
+"""
+
+await cognee.add(text)  # Can also add files, URLs, etc.
+
+# Or add from files/directories
+await cognee.add("path/to/documents")  # Handles PDFs, images, etc.
+
+# Step 3: Build knowledge graph (cognify = process + extract + build graph)
 await cognee.cognify()
 
-# Query the cognitive memory
-results = await cognee.search(
-    query="What are the key risks in our supply chain?",
-    search_type="graph"  # or "vector" or "hybrid"
+# Step 4: Search the cognitive memory
+search_results = await cognee.search(
+    SearchType.INSIGHTS,
+    query_text="Tell me about NLP"
+)
+
+for result in search_results:
+    print(result)
+```
+
+**Advanced pattern - Custom ontology:**
+
+```python
+# Use predefined ontology (OWL format supported)
+await cognee.cognify(
+    ontology_file_path="./schema/domain_ontology.owl"
+)
+
+# Query with different search types
+insights = await cognee.search(
+    SearchType.INSIGHTS,
+    query_text="What are the main themes?"
+)
+
+graph_results = await cognee.search(
+    SearchType.GRAPH_COMPLETION,
+    query_text="What are the exact entities related to X?"
 )
 ```
 
-**Advanced pattern - Custom pipeline:**
+**Custom pipeline (advanced):**
 
 ```python
-from cognee.infrastructure.databases.graph import get_graph_client
-from cognee.tasks.graph import add_data_to_graph, extract_graph_from_data
+from cognee.tasks.graph import extract_graph_from_data
+from cognee.tasks.documents import classify_documents, extract_chunks_from_documents
+from cognee.tasks.storage import add_data_points
+from cognee.modules.pipelines import run_tasks
+from cognee.modules.pipelines.tasks.task import Task
 
-# Define custom extraction pipeline
-pipeline = [
-    extract_graph_from_data,
-    enrich_with_domain_knowledge,
-    add_data_to_graph
+# Define custom task pipeline
+tasks = [
+    Task(classify_documents),
+    Task(extract_chunks_from_documents),
+    Task(extract_graph_from_data),
+    Task(add_data_points, task_config={"batch_size": 30})
 ]
 
-# Execute pipeline
-for document in documents:
-    for task in pipeline:
-        result = await task(document)
-        document = result
-
-# Query with custom Cypher
-graph_client = await get_graph_client()
-results = await graph_client.query("""
-    MATCH (n:Entity)-[r:RELATED_TO]->(m:Entity)
-    WHERE n.category = 'risk'
-    RETURN n, r, m
-""")
+# Run custom pipeline
+await run_tasks(tasks, documents)
 ```
 
-**Why it matters:** Cognee bridges the gap between simple retrieval and true cognitive memory. It's ideal for building AI agents that learn and reason over time, maintaining context across conversations and tasks.
+**Visualization:**
 
-**Use case**: Choose Cognee when building agentic systems that need to accumulate knowledge progressively, or when you want fine-grained control over the memory architecture without building from scratch.
+```python
+from cognee.api.v1.visualize.visualize import visualize_graph
+
+# Visualize the knowledge graph
+await visualize_graph()  # Opens in browser
+```
+
+**Why it matters:** Cognee bridges the gap between simple retrieval and true cognitive memory. It's ideal for building AI agents that learn and reason over time, maintaining context across conversations and tasks. The modular architecture lets you customize the pipeline while the high-level API keeps simple use cases simple.
+
+**Use case**: Choose Cognee when building agentic systems that need to accumulate knowledge progressively, or when you want the flexibility of multiple graph backends without vendor lock-in. The unified memory abstraction means you can switch from NetworkX (development) to FalkorDB (production) without rewriting code.
 
 ### 3. Microsoft GraphRAG: The Community-Based Approach
 
@@ -261,113 +349,106 @@ LightRAG emerged in October 2024 as the answer to GraphRAG's computational costs
 
 **Decision point:** If you're processing 1,500+ documents monthly, LightRAG's reduced token usage delivers 65-80% cost savings while maintaining production-quality results.
 
-### 5. AutoSchemaKG: Automatic Schema Discovery
+### 5. AutoSchemaKG: Automatic Schema Discovery (Research Framework)
 
-**Best for**: Dynamic domains, exploratory analysis, datasets without predefined schemas
+**Best for**: Research projects, exploratory analysis, understanding cutting-edge KG construction
 
-AutoSchemaKG (https://github.com/HKUST-KnowComp/AutoSchemaKG) takes a fundamentally different approach: **automatic schema discovery from data**. Instead of requiring you to define entity types and relationships upfront, it learns them from the corpus itself.
+AutoSchemaKG (https://github.com/HKUST-KnowComp/AutoSchemaKG) represents **cutting-edge research** from HKUST on autonomous knowledge graph construction without predefined schemas. It's a research framework rather than a production library, best suited for researchers and advanced practitioners.
 
-**Key innovation:** Multi-agent system that iteratively refines the schema through validation and feedback loops.
+**Key innovation:** The ATLAS system (Automated Triple Linking And Schema induction) constructed 900+ million nodes and 5.9 billion edges by processing 50 million documents from Dolma corpus, achieving 95% semantic alignment with human-crafted schemas with zero manual intervention.
 
-**What makes it different:**
+**What it actually provides:**
 
-```python
-from autoschemakg import SchemaDiscovery, KnowledgeGraphBuilder
+The repository contains:
+- `atlas_rag/` - Main package with KG construction modules
+- `atlas_full_pipeline.ipynb` - Complete pipeline notebook
+- `example_scripts/` - Usage demonstrations
+- Neo4j integration scripts
 
-# Initialize with documents (no schema required!)
-discovery = SchemaDiscovery(
-    documents=corpus,
-    llm_model="gpt-4o",
-    validation_threshold=0.85
-)
-
-# Automatic schema discovery
-discovered_schema = discovery.learn_schema(
-    min_entity_support=10,  # Entity type must appear 10+ times
-    min_relation_support=5   # Relationship type must appear 5+ times
-)
-
-print(discovered_schema)
-# Output:
-# {
-#   "entities": {
-#     "Person": ["name", "role", "email"],
-#     "Organization": ["name", "industry", "founded"],
-#     "TechnicalComponent": ["name", "version", "status"]  # Discovered!
-#   },
-#   "relationships": {
-#     "WORKS_AT": {"domain": "Person", "range": "Organization"},
-#     "MAINTAINS": {"domain": "Person", "range": "TechnicalComponent"}  # Discovered!
-#   }
-# }
-
-# Build KG with discovered schema
-kg_builder = KnowledgeGraphBuilder(
-    schema=discovered_schema,
-    validation_enabled=True
-)
-
-knowledge_graph = kg_builder.build_from_documents(corpus)
-```
-
-**The validation loop:**
+**Realistic usage (based on repository structure):**
 
 ```python
-# AutoSchemaKG uses multi-agent validation
-validation_results = discovery.validate_schema(
-    candidate_schema=discovered_schema,
-    validation_agents=[
-        "consistency_checker",  # Ensure logical consistency
-        "coverage_analyzer",    # Check schema covers data
-        "redundancy_detector"   # Identify duplicate types
-    ]
+# Note: This is a research framework, not a production library
+# Actual usage involves running Jupyter notebooks and scripts
+
+# The framework processes documents through these stages:
+# 1. Triple Extraction using LLMs
+# 2. Conceptualization (organizing instances into categories)
+# 3. Schema Induction (deriving schema from extracted triples)
+
+# Conceptual workflow (adapted from their notebooks):
+from atlas_rag.kg_construction import TripleExtractor
+from atlas_rag.llm_generator import LLMGenerator
+
+# Initialize components
+extractor = TripleExtractor(
+    llm_generator=LLMGenerator(model="gpt-4"),
+    extract_events=True  # Models both entities and events
 )
 
-# Refine based on validation
-refined_schema = discovery.refine_schema(
-    schema=discovered_schema,
-    validation_feedback=validation_results
-)
-```
-
-**Advanced: Iterative schema evolution**
-
-```python
-# Start with minimal schema
-initial_schema = {
-    "entities": ["Person", "Organization"],
-    "relationships": ["WORKS_AT"]
-}
-
-# Iteratively expand as new data arrives
-for batch in document_batches:
-    # Discover new patterns in this batch
-    new_patterns = discovery.discover_patterns(
-        documents=batch,
-        existing_schema=current_schema
-    )
+# Process documents (batch processing)
+for document_batch in corpus:
+    # Extract triples
+    triples = extractor.extract_from_documents(document_batch)
     
-    # Validate against existing KG
-    validated_patterns = discovery.validate_patterns(
-        patterns=new_patterns,
-        existing_graph=knowledge_graph
-    )
+    # Conceptualization happens automatically
+    # Schema is induced from patterns in extracted triples
     
-    # Merge into schema if validated
-    if validated_patterns:
-        current_schema = discovery.merge_schemas(
-            current_schema, 
-            validated_patterns
-        )
+    # Store in Neo4j (their scripts handle this)
+    store_in_neo4j(triples)
+
+# Query the resulting graph using Neo4j Cypher
+# The schema emerges from the data rather than being predefined
 ```
 
-**Trade-off:** Automatic discovery is powerful for exploratory work but requires more computational resources and validation. The multi-agent approach ensures quality but increases processing time by 2-3x compared to predefined schemas.
+**What makes it research-grade vs production-ready:**
 
-**Use case:** Choose AutoSchemaKG when:
-- Domain is complex or poorly understood
-- Schema is expected to evolve frequently
-- You want to discover hidden patterns in data
-- You have computational budget for validation loops
+| Aspect | AutoSchemaKG | Production Tools |
+|--------|--------------|------------------|
+| Installation | Clone repo, setup environment | `pip install` |
+| API | Jupyter notebooks, scripts | Clean Python API |
+| Documentation | Research paper, code comments | Full API docs |
+| Support | GitHub issues | Maintained SDKs |
+| Use case | Exploratory research, understanding state-of-art | Production deployments |
+
+**Key research findings** (from their paper):
+- 95% semantic alignment with human schemas (zero manual intervention)
+- 12-18% improvement on multi-hop QA tasks
+- 9% improvement in LLM factuality
+- Events preserve 90% of content vs 70% for entities alone
+
+**When to use AutoSchemaKG:**
+
+✅ **Use when:**
+- Conducting research on automatic schema discovery
+- Need to understand cutting-edge KG construction techniques
+- Have time to work with Jupyter notebooks and experimental code
+- Want to see how billion-scale KGs are built from scratch
+- Researching event-based knowledge representation
+
+❌ **Don't use when:**
+- Need production-ready API today
+- Require enterprise support and SLAs
+- Team lacks research engineering experience
+- Timeline is tight (use FalkorDB or Cognee instead)
+
+**Practical recommendation:** Learn from AutoSchemaKG's research (automatic schema induction is powerful), but for production deployments, use FalkorDB or Cognee and manually define your schema based on domain expertise. The research shows what's possible; production tools deliver what's practical today.
+
+**To experiment with the concepts:**
+
+```bash
+# Clone the repository
+git clone https://github.com/HKUST-KnowComp/AutoSchemaKG
+cd AutoSchemaKG
+
+# Follow their README to setup environment
+# Run their example notebooks to see the full pipeline
+
+# Key notebook: atlas_full_pipeline.ipynb
+# Shows end-to-end construction from documents to graph
+```
+
+The value isn't in using AutoSchemaKG as a library (it's not packaged that way), but in understanding the **principles** of automatic schema discovery that you can apply with other tools.
 
 ## The Technical Approach Decision Matrix
 
@@ -487,6 +568,8 @@ This approach balances quality and cost:
 **Performance:** 2.97/5 quality at $2.63 cost (vs $15-20 for pure LLM on 5,500 documents)
 
 ## Production Implementation: A Practical Guide
+
+**Important note:** The following implementation guide combines patterns from FalkorDB GraphRAG SDK and Cognee with general best practices. Core SDK APIs (FalkorDB, Cognee) are accurate based on their documentation. Supporting patterns (chunking, monitoring, etc.) represent production best practices but should be adapted to your specific infrastructure.
 
 Let's walk through building a production knowledge graph system end-to-end.
 
